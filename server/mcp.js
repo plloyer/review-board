@@ -7,8 +7,6 @@ const store = require("./store");
 const {
   activeBlockers,
   extractPathRefs,
-  agentMoveNeedsApproval,
-  agentApprovalRequiredText,
   RETRO_TEMPLATE_TEXT,
   retroRequiredText,
 } = require("../shared/lifecycle");
@@ -170,13 +168,13 @@ function missingTextRefs(text) {
 // Stateless HTTP has no tools/list_changed channel, so the version rides every
 // await_replies trailer instead — a session that connected under an older
 // version learns from the delivery text that its cached tool list is stale.
-const TOOLS_VERSION = "v15"; // v15: card scope (Estimate line) on create_task/send_message; v14: required work tags; v13: scoped, bounded get_message
+const TOOLS_VERSION = "v16"; // v16: no approbation step, done -> landing (PL 2026-11-03); v15: card scope (Estimate line) on create_task/send_message; v14: required work tags; v13: scoped, bounded get_message
 
 function buildServer() {
   // The workflow travels with the MCP handshake so every client learns it without
   // needing the repo's WORKFLOW.md (kept in sync with that file, condensed).
   const WORKFLOW_INSTRUCTIONS = [
-    `Review-board workflow (tools ${TOOLS_VERSION}). States: backlog -> in_progress -> questions -> approbation -> landing -> closed.`,
+    `Review-board workflow (tools ${TOOLS_VERSION}). States: backlog -> in_progress -> questions -> landing -> closed. No approbation step (PL 2026-11-03): he tests the builds and annotates what is wrong.`,
     "Loop: await_replies (at-least-once: acknowledge_messages after reading, or items redeliver; ack = READ, never fixed).",
     "Focused decision read: get_message reads one exact card and its direct thread only, without delivery or acknowledgement. Server-side exact-id scope must allow that card; this read grants no native permission. Never fall back to a global dump after a denied read.",
     "Pick work: the human's feedback backlog cards outrank projet tasks. Player-filed F7 cards ('[F7] ' titles) land in backlog like any feedback card. File your own tasks with create_task. Card scope: every create_task/send_message body carries exactly one line 'Estimate: <hours> h' of at most 3 h and at most 5 top-level list items (one card = one deliverable; split the rest into cards with blocked_by), else the board refuses it.",
@@ -184,10 +182,10 @@ function buildServer() {
     "Tags (listed by list_messages as tags: a,b): create_task requires at least one work tag for every taskKind: unity (needs a Unity editor/pool copy), unity-free (no Unity editor needed), koh2 (needs the original game installed). request_change explicitly assigns unity-free for board work. F7 intake classifies reports that omit tags as unity for compatibility with shipped game clients; client-supplied work tags take precedence, while malformed or host-only tags are refused. Optional host constraints: windows / mac / linux or a machine name. Never start a card whose tags exclude your machine. Existing cards keep their legacy classification; move_task may replace or clear tags.",
     "Start a card: move_task in_progress with agent {vendor, model, effort} (required the first time: it draws who works the card; reply_to_message also takes agent when a card changes hands). Blocked on the human: reply_to_message kind question (auto-moves to questions). Progress notes: kind update (silent, folded away under a closed \"notes de suivi\" line; free-form). The text of a question or done is the bright box he must read: plain, friendly language, no jargon, and every piece of it needed for him to understand, nothing else (no tag prefixes like [3C-host] or (plloyer-desktop); provenance goes in one final line \"Posted by: <machine>\" that the poster tool adds, not in a prefix; a machine name, id or technical term only when he needs it), readable on its own without the updates.",
     "How to write to PL (question or done): everyday French; no file names, paths, ids, shas, code, abbreviations (TMP, 4K) or English workshop words (critic, build, worktree) unless he needs them, and a card he needs is described first with its id in parentheses (\"le lobby multijoueur (u781)\"). Say what he will see in the game: which screen, where, what differs. Questions requires one actual owner decision: Question, two or more possible answers, Recommandation, Conséquence; the store refuses missing or multiple decisions. Technical investigation belongs in in_progress; description and replies remain under Détails. Attach every image you mention, each labelled with what it shows. Bad (u812): \"le critique n'accepte notre capture en 4K réduite de moitié que si elle vient d'un jeu compilé. A) on l'assouplit ; B) on attend un build\", plus a second question and an unlabelled image. Good: \"Cette carte touche la fenêtre « Prisoners in our dungeon » : la liste des nobles ennemis que ton royaume garde en prison. Sur l'image, à gauche le jeu original, à droite notre version. Le texte est maintenant pareil ; ce qui reste différent, c'est le cadre autour des portraits. Valides-tu ce texte ? OUI ou NON. Je recommande OUI.\"",
-    "Done with real proof: reply_to_message kind done (auto-moves to approbation). Every proof image is labelled: ![Before](/api/image?path=<enc> \"one sentence on what it shows\") - alt = short tag (Before / After / Original), quoted title = what the image shows; both appear over the zoomed image.",
-    "Entering landing/closed requires the human's approval unless the task was created no_review (create_task no_review: true); closing a card already in landing is free.",
+    "Done with real proof: reply_to_message kind done (auto-moves to landing; no approval wait). Every proof image is labelled: ![Before](/api/image?path=<enc> \"one sentence on what it shows\") - alt = short tag (Before / After / Original), quoted title = what the image shows; both appear over the zoomed image.",
+    "Entering landing/closed needs no approval from the human: a reviewed card lands, then closes once merged.",
     "Proof files must be readable by the BOARD's machine. Running elsewhere? First POST the bytes: /api/upload {dataUrl, filename} -> {path}, then reference THAT path. A path from your own disk renders as a broken image on his board.",
-    "He approves -> merge -> move_task landing. Fix present in the build he runs -> close_issue. Never closed before it is in his build; never close what he has not approved.",
+    "Reviewed -> merge (the card is in landing) -> close_issue once merged. He tests the builds and files what is wrong as a new card or a comment on the closed card.",
     "He refuses -> the card returns to in_progress; iterate.",
     "Board bug or missing tool? request_change — never patch the board yourself.",
     "Every card needs a retrospective before it can close. The work is usually a subagent's: REQUIRE your subagent to end its final report with the three-point retro, and attach it to your kind:done delivery (reply_to_message retro param); close_issue also accepts it late but will refuse a card with none.",
@@ -383,7 +381,7 @@ function buildServer() {
     "reply_to_message",
     {
       description:
-        "Reply under the human's message/issue on their board (e.g. \"fixed in <sha>\"). This is how you tell the human an issue they filed is resolved — acknowledge_messages only marks it read, it no longer removes it from their board. Kind 'question' also moves the card to state questions; kind 'done' moves it to approbation. Label every embedded image: ![Before](url \"what it shows\") (alt = short tag such as Before / After / Original, quoted title = one sentence), both are shown over the zoomed image. Embedded proof images must use a path readable by the board's machine — from another machine, POST /api/upload {dataUrl, filename} first and reference the returned path. A kind:'done' delivery should carry the worker's retro param — every card needs one before it can close. When the human has approved AND the fix is delivered, finish with close_issue.",
+        "Reply under the human's message/issue on their board (e.g. \"fixed in <sha>\"). This is how you tell the human an issue they filed is resolved — acknowledge_messages only marks it read, it no longer removes it from their board. Kind 'question' also moves the card to state questions; kind 'done' moves it to landing. Label every embedded image: ![Before](url \"what it shows\") (alt = short tag such as Before / After / Original, quoted title = one sentence), both are shown over the zoomed image. Embedded proof images must use a path readable by the board's machine — from another machine, POST /api/upload {dataUrl, filename} first and reference the returned path. A kind:'done' delivery should carry the worker's retro param — every card needs one before it can close. Once the fix is merged, finish with close_issue.",
       inputSchema: {
         id: z.string(),
         text: z.string(),
@@ -391,7 +389,7 @@ function buildServer() {
           .enum(["update", "question", "done"])
           .default("update")
           .describe(
-            "kind: 'update' (default) for routine progress notes — silent, no notification, folded away as a log he rarely opens, free-form; 'question' when you need the human's input to continue — pings them and moves the card to questions; 'done' when the work on this issue is complete and awaits their validation — pings them and moves the card to approbation. A question or done is the bright box the human must read: plain, friendly language, no jargon, and every piece of it needed for him to understand, nothing else (no tag prefixes like [3C-host] or (plloyer-desktop); provenance goes in one final line \"Posted by: <machine>\" that the poster tool adds, not in a prefix; a machine name, id or technical term only when he needs it), readable on its own. Write it in everyday French: what he will see in the game, one OUI / NON or A / B question with your recommendation, every image labelled (server instructions: How to write to PL)."
+            "kind: 'update' (default) for routine progress notes — silent, no notification, folded away as a log he rarely opens, free-form; 'question' when you need the human's input to continue — pings them and moves the card to questions; 'done' when the work on this issue is complete — moves the card to landing, no ping, no approval wait. A question or done is the bright box the human must read: plain, friendly language, no jargon, and every piece of it needed for him to understand, nothing else (no tag prefixes like [3C-host] or (plloyer-desktop); provenance goes in one final line \"Posted by: <machine>\" that the poster tool adds, not in a prefix; a machine name, id or technical term only when he needs it), readable on its own. Write it in everyday French: what he will see in the game, one OUI / NON or A / B question with your recommendation, every image labelled (server instructions: How to write to PL)."
           ),
         retro: z
           .string()
@@ -428,7 +426,7 @@ function buildServer() {
     "close_issue",
     {
       description:
-        "Mark a task as present in the human's current build (state closed). He retests it there and archives it himself — this does NOT remove the card from his board. Never close before the fix is actually delivered in his build. Requires his approval on the card first, unless the card is already in landing or was created with no_review. Also requires a retrospective: refuses (with the three-point template) a card that has none stored and none passed here — pass retro, or attach one earlier via reply_to_message's kind:done delivery. Optional note: a final line recorded in the thread.",
+        "Mark a task as present in the human's current build (state closed). He retests it there and archives it himself — this does NOT remove the card from his board. Never close before the fix is actually delivered in his build. Requires a retrospective: refuses (with the three-point template) a card that has none stored and none passed here — pass retro, or attach one earlier via reply_to_message's kind:done delivery. Optional note: a final line recorded in the thread.",
       inputSchema: {
         id: z.string(),
         note: z.string().optional(),
@@ -443,17 +441,9 @@ function buildServer() {
     async ({ id, note, retro }) => {
       const msg = store.list().find((m) => m.id === id);
       if (!msg) throw new Error(`No message ${id}`);
-      // Validate everything before mutating anything: approval first (an
-      // unapproved card is refused before a passed retro is ever written —
-      // reordered from an earlier version that wrote it first), then the
-      // retro requirement. Only once both pass do we write.
-      if (agentMoveNeedsApproval(msg, "closed")) {
-        return { isError: true, content: [{ type: "text", text: agentApprovalRequiredText(id, "closed") }] };
-      }
+      // Validate before mutating: the retro requirement, then the write.
       if (!retro && !msg.retro) return { isError: true, content: [{ type: "text", text: retroRequiredText(id) }] };
       if (retro) store.setRetro(id, retro);
-      // Same gate as move_task — closed is the other road past approbation, and
-      // an ungated close_issue would make the move_task gate pointless.
       store.moveTask(id, "closed", note, { actor: "agent" });
       return { content: [{ type: "text", text: `Closed ${id}` }] };
     }
@@ -474,7 +464,7 @@ function buildServer() {
         no_review: z
           .boolean()
           .optional()
-          .describe("Marks a task that will not need the human's approval to land/close — it still shows on the board like any other."),
+          .describe("Marks a task that needs no code reviewer before it lands — it still shows on the board like any other."),
         tags: TAGS_SCHEMA,
       },
     },
@@ -502,7 +492,7 @@ function buildServer() {
     "move_task",
     {
       description:
-        "Move a task through the board: backlog -> in_progress (you started) -> questions (you need the human — prefer asking via reply_to_message kind question, which moves it automatically) -> approbation (done, proof attached, awaiting his approval) -> landing (approved AND merged) -> closed (present in the build he runs). Entering landing/closed requires the human's approval unless the task was created no_review; landing -> closed is free. Optional note lands in the thread. Entering in_progress requires agent {vendor, model, effort} unless the card already carries one.",
+        "Move a task through the board: backlog -> in_progress (you started) -> questions (you need the human — prefer asking via reply_to_message kind question, which moves it automatically) -> landing (done, being merged; no approval wait since 2026-11-03) -> closed (merged, present in the next build he tests). Optional note lands in the thread. Entering in_progress requires agent {vendor, model, effort} unless the card already carries one.",
       inputSchema: {
         id: z.string(),
         state: z.enum(store.TASK_STATES),

@@ -194,10 +194,10 @@ test("reply_to_message kind question/done move the card; kind update does not", 
   assert.equal(store.list().find((m) => m.id === h1.id).state, "questions");
 
   await client.callTool({ name: "reply_to_message", arguments: { id: h1.id, text: "fixed, ready for review", kind: "done" } });
-  assert.equal(store.list().find((m) => m.id === h1.id).state, "approbation");
+  assert.equal(store.list().find((m) => m.id === h1.id).state, "landing", "a done skips approbation (PL 2026-11-03)");
 
   await client.callTool({ name: "reply_to_message", arguments: { id: h1.id, text: "still on it" } });
-  assert.equal(store.list().find((m) => m.id === h1.id).state, "approbation", "kind update must not move the card");
+  assert.equal(store.list().find((m) => m.id === h1.id).state, "landing", "kind update must not move the card");
 });
 
 test("close_issue moves an APPROVED card to closed without archiving it off the board", async () => {
@@ -212,15 +212,14 @@ test("close_issue moves an APPROVED card to closed without archiving it off the 
   assert.equal(still.thread.at(-1).text, "shipped in build 42");
 });
 
-test("close_issue refuses an unapproved card — same gate as move_task", async () => {
+test("close_issue closes a card PL never approved: no approbation step (PL 2026-11-03)", async () => {
   const { store, mcp } = freshServer();
   const client = await connectedClient(mcp);
   const h1 = store.addHumanMessage("bug report", []);
-  store.setRetro(h1.id, "friction: none"); // retro present — this must still fail on the approval gate, not the retro gate
+  store.setRetro(h1.id, "friction: none");
   const res = await client.callTool({ name: "close_issue", arguments: { id: h1.id } });
-  assert.equal(res.isError, true);
-  assert.match(res.content[0].text, /approval/);
-  assert.notEqual(store.list().find((m) => m.id === h1.id).state, "closed");
+  assert.equal(res.isError, undefined, res.content?.[0]?.text);
+  assert.equal(store.list().find((m) => m.id === h1.id).state, "closed");
 });
 
 // --- retrospective gate -------------------------------------------------------
@@ -269,16 +268,15 @@ test("close_issue succeeds on a no_review card whose retro was already attached 
   assert.equal(store.list().find((m) => m.id === task.id).state, "closed");
 });
 
-test("close_issue({retro}) on an unapproved card returns the APPROVAL error and never writes the retro", async () => {
+test("close_issue({retro}) on an unapproved card stores the retro and closes it", async () => {
   const { store, mcp } = freshServer();
   const client = await connectedClient(mcp);
   const h1 = store.addHumanMessage("bug report", []);
   const res = await client.callTool({ name: "close_issue", arguments: { id: h1.id, retro: "friction: none" } });
-  assert.equal(res.isError, true);
-  assert.match(res.content[0].text, /approval/);
+  assert.equal(res.isError, undefined, res.content?.[0]?.text);
   const msg = store.list().find((m) => m.id === h1.id);
-  assert.equal(msg.retro, undefined, "retro must not be written when the approval check fails");
-  assert.notEqual(msg.state, "closed");
+  assert.equal(msg.retro, "friction: none");
+  assert.equal(msg.state, "closed");
 });
 
 test("move_task to closed refuses without a retro on an already-approved card — closes the move_task bypass around close_issue's gate", async () => {
@@ -382,17 +380,15 @@ test("create_task with no_review roundtrips onto the card, visible via list_mess
   assert.match(listed.content[0].text, new RegExp(`\\[${id}\\].*Trivial task`));
 });
 
-test("move_task to landing on a normal in_progress card returns the instructive error and leaves it in place", async () => {
+test("move_task to landing on a normal in_progress card needs no approval (PL 2026-11-03)", async () => {
   const { store, mcp } = freshServer();
   const client = await connectedClient(mcp);
   const task = store.createTask({ tags: ["unity-free"], title: "Do the thing" });
   await client.callTool({ name: "move_task", arguments: { id: task.id, state: "in_progress", agent: AGENT } });
 
   const res = await client.callTool({ name: "move_task", arguments: { id: task.id, state: "landing" } });
-  assert.equal(res.isError, true);
-  assert.match(res.content[0].text, /reply_to_message/);
-  assert.match(res.content[0].text, /no_review/);
-  assert.equal(store.list().find((m) => m.id === task.id).state, "in_progress", "refused move must leave state untouched");
+  assert.equal(res.isError, undefined, res.content?.[0]?.text);
+  assert.equal(store.list().find((m) => m.id === task.id).state, "landing");
 });
 
 test("move_task to landing succeeds for a no_review card", async () => {
@@ -522,9 +518,9 @@ test("reply_to_message accepts an existing local path, an http(s) URL, and a dat
     arguments: { id: h3.id, text: `![proof](/api/image?path=${encodeURIComponent(underData)})`, kind: "done" },
   });
 
-  assert.equal(store.list().find((m) => m.id === h1.id).state, "approbation");
-  assert.equal(store.list().find((m) => m.id === h2.id).state, "approbation");
-  assert.equal(store.list().find((m) => m.id === h3.id).state, "approbation");
+  assert.equal(store.list().find((m) => m.id === h1.id).state, "landing");
+  assert.equal(store.list().find((m) => m.id === h2.id).state, "landing");
+  assert.equal(store.list().find((m) => m.id === h3.id).state, "landing");
 });
 
 // --- list_messages blocked_by -------------------------------------------------

@@ -283,7 +283,7 @@ test("agentReply throws on an unknown id", () => {
   assert.throws(() => store.agentReply("u999", "x"));
 });
 
-test("agentReply applies stateAfterAgentReply itself: question -> questions, done -> approbation, update -> unchanged", () => {
+test("agentReply applies stateAfterAgentReply itself: question -> questions, done -> landing, update -> unchanged", () => {
   const { store } = freshStore();
   const h1 = store.addHumanMessage("bug report", []); // state: backlog
   store.agentReply(h1.id, "still on it", "update");
@@ -291,7 +291,7 @@ test("agentReply applies stateAfterAgentReply itself: question -> questions, don
   store.agentReply(h1.id, QUESTION, "question");
   assert.equal(store.list().find((m) => m.id === h1.id).state, "questions");
   store.agentReply(h1.id, "fixed, ready for review", "done");
-  assert.equal(store.list().find((m) => m.id === h1.id).state, "approbation");
+  assert.equal(store.list().find((m) => m.id === h1.id).state, "landing");
 });
 
 test("agentReply kind 'done' with a retro opt stores it on the card; other kinds ignore it", () => {
@@ -614,7 +614,7 @@ test("setSummary sets msg.summary", () => {
   assert.equal(store.list().find((m) => m.id === h1.id).summary, "login button broken");
 });
 
-test("migration assigns state to stateless data loaded from disk: human question->questions, human done->approbation, human other->in_progress, agent kind mapping, replyTo skipped", () => {
+test("migration assigns state to stateless data loaded from disk: human question->questions, human done->landing, human other->in_progress, agent kind mapping, replyTo skipped", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "review-board-test-"));
   fs.writeFileSync(
     path.join(dir, "messages.json"),
@@ -637,7 +637,7 @@ test("migration assigns state to stateless data loaded from disk: human question
   const store = require("../server/store");
   const byId = (id) => store.list().find((m) => m.id === id);
   assert.equal(byId("u1").state, "questions");
-  assert.equal(byId("u2").state, "approbation");
+  assert.equal(byId("u2").state, "landing");
   assert.equal(byId("u3").state, "in_progress");
   assert.equal(byId("u4").state, undefined);
   assert.equal(byId("r1").state, "questions");
@@ -887,17 +887,13 @@ test("createChangeRequest files a backlog card with taskKind change-request and 
   assert.equal(cr.context, "so I can defer a card");
 });
 
-// --- agent-move approval gate (agentMoveNeedsApproval) -----------------------
+// --- no approval gate on landing/closed (PL 2026-11-03) ---------------------
 
-test("moveTask(actor 'agent') refuses landing/closed on a normal card, with an instructive error, leaving state untouched", () => {
+test("moveTask(actor 'agent') moves a normal, never-approved card to landing: no approbation step", () => {
   const { store } = freshStore();
   const task = store.createTask({ tags: ["unity-free"], title: "Do the thing" });
   store.moveTask(task.id, "in_progress");
-  assert.throws(
-    () => store.moveTask(task.id, "landing", null, { actor: "agent" }),
-    /reply_to_message.*done.*no_review/s
-  );
-  assert.equal(store.list().find((m) => m.id === task.id).state, "in_progress", "refused move must leave state untouched");
+  assert.equal(store.moveTask(task.id, "landing", null, { actor: "agent" }).state, "landing");
 });
 
 test("moveTask(actor 'agent') to a non-landing/closed state requires the agent declaration and a real owner question", () => {
@@ -955,11 +951,11 @@ test("moveTask(actor 'agent') to closed refuses with no retro even for a no_revi
   assert.throws(() => store.moveTask(task.id, "closed", null, { actor: "agent" }), /retrospective/);
 });
 
-test("moveTask(actor 'agent') to closed on a doubly-failing card (unapproved, no retro) reports the approval error first", () => {
+test("moveTask(actor 'agent') to closed on an unapproved card with no retro reports only the retro", () => {
   const { store } = freshStore();
   const task = store.createTask({ tags: ["unity-free"], title: "Do the thing" }); // unapproved, no retro
   store.moveTask(task.id, "in_progress");
-  assert.throws(() => store.moveTask(task.id, "closed", null, { actor: "agent" }), /approval/);
+  assert.throws(() => store.moveTask(task.id, "closed", null, { actor: "agent" }), /retrospective/);
 });
 
 test("moveTask(actor 'agent') succeeds for a task created no_review, with no reply at all", () => {
@@ -975,7 +971,7 @@ test("moveTask(actor 'agent') refused move fires no unblock notices for dependen
   const blocker = store.createTask({ tags: ["unity-free"], title: "Blocker" });
   const dependent = store.createTask({ tags: ["unity-free"], title: "Dependent", blockedBy: [blocker.id] });
   store.acknowledge([dependent.id]);
-  assert.throws(() => store.moveTask(blocker.id, "landing", null, { actor: "agent" }));
+  assert.throws(() => store.moveTask(blocker.id, "closed", null, { actor: "agent" }), /retrospective/);
   assert.equal(
     store.peekDeliverable().some((m) => m.id === dependent.id && m.unblockNotice),
     false,
@@ -1042,16 +1038,15 @@ test("reopen: a given note is appended verbatim instead of the default", () => {
   assert.equal(reopened.thread.at(-1).text, "still broken on the settings page");
 });
 
-test("reopen: a closed, previously-approved human-direction card is no longer approved (the reopen note becomes the new thread tail)", () => {
+test("reopen: a closed, previously-approved human-direction card goes back to backlog with the reopen note as its tail", () => {
   const { store } = freshStore();
   const h1 = store.addHumanMessage("bug report", []);
   store.humanThreadNote(h1.id, "Approuvé ✅");
   store.moveTask(h1.id, "closed");
-  assert.equal(Lifecycle.approvedByHuman(h1), true, "sanity: was approved before reopen");
 
   const reopened = store.reopen(h1.id);
   assert.equal(reopened.state, "backlog");
-  assert.equal(Lifecycle.approvedByHuman(reopened), false, "the reopen note is now the tail, not an approval");
+  assert.notEqual(reopened.thread.at(-1).text, "Approuvé ✅", "the reopen note is now the tail, not an approval");
 });
 
 test("reopen also accepts a card currently in landing (not just closed)", () => {
@@ -1074,18 +1069,6 @@ test("reopen throws on a card that isn't closed or landing (e.g. backlog/in_prog
 test("reopen throws on an unknown id", () => {
   const { store } = freshStore();
   assert.throws(() => store.reopen("u999"));
-});
-
-test("gate integration: reopening a previously-approved closed card makes agentMoveNeedsApproval true again — the agent must re-earn approval", () => {
-  const { store } = freshStore();
-  const a1 = store.addAgentMessage({ title: "Review this", kind: "review" });
-  store.reply(a1.id, { text: "ok", decision: "approved" }); // -> landing, approved
-  store.setRetro(a1.id, "friction: none");
-  const closed = store.moveTask(a1.id, "closed", null, { actor: "agent" }); // gate passes: approved + retro present
-  assert.equal(Lifecycle.agentMoveNeedsApproval(closed, "closed"), false, "sanity: an approved closed card doesn't need approval");
-
-  const reopened = store.reopen(a1.id);
-  assert.equal(Lifecycle.agentMoveNeedsApproval(reopened, "closed"), true, "must re-earn approval after reopen");
 });
 
 test("moveTask and agentReply record the declared agent on the card", () => {

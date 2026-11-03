@@ -64,8 +64,9 @@ function lastThreadEntry(msg) {
   return thread[thread.length - 1];
 }
 
+// Only a question needs him back: a done lands without his approval (2026-11-03).
 function isActionableThreadEntry(entry) {
-  return Boolean(entry) && entry.from === "agent" && (entry.kind === "question" || entry.kind === "done");
+  return Boolean(entry) && entry.from === "agent" && entry.kind === "question";
 }
 
 // True once an actionable entry has landed and the human hasn't seen it yet
@@ -94,10 +95,12 @@ function stateAfterReply(current, decision) {
 }
 
 // reply_to_message kind -> the state to auto-move the card to. null means no
-// move (kind "update" — a routine, silent progress note).
+// move (kind "update" — a routine, silent progress note). A done goes straight to
+// landing: PL no longer approves cards on the board (2026-11-03, "On skip cette
+// colonne et va direct en Landing"); he tests the builds and annotates what is wrong.
 function stateAfterAgentReply(kind) {
   if (kind === "question") return "questions";
-  if (kind === "done") return "approbation";
+  if (kind === "done") return "landing";
   return null;
 }
 
@@ -105,45 +108,6 @@ function stateAfterAgentReply(kind) {
 // ("Approuvé ✅"), not a longer comment that merely starts with "Approuvé".
 // Shared with views.js's tail marker so the two readings can never drift.
 const APPROVAL_TEXT_RE = /^approuv[ée]?\s*[!.✅]*$/i;
-
-// Has the human approved this card? Agent-direction cards record it as
-// reply.decision (store.reply). Human-direction cards (feedback, projet tasks)
-// never get a reply field — his approval is a thread note, so read the LATEST
-// HUMAN entry: an agent update posted after his "Approuvé" never cancels it,
-// while a later human comment (a change of mind) does.
-function approvedByHuman(msg) {
-  if (msg.direction === "agent") return (msg.reply || {}).decision === "approved";
-  const thread = msg.thread || [];
-  for (let i = thread.length - 1; i >= 0; i--) {
-    if (thread[i].from === "human") {
-      return APPROVAL_TEXT_RE.test(String(thread[i].text || "").trim());
-    }
-  }
-  return false;
-}
-
-// True when an AGENT-initiated move to landing/closed needs the human's sign-off
-// first — the bypass this predicate exists to close (agents moving cards straight
-// from in_progress to landing, skipping the approbation column). A card created
-// no_review, or one the human approved (approvedByHuman), is exempt. Never gates
-// a human-initiated move (that's the caller's job — see store.moveTask's actor
-// option) and never gates any other target state.
-function agentMoveNeedsApproval(msg, toState) {
-  if (toState !== "landing" && toState !== "closed") return false;
-  // The gate charges at the landing door only: a card already in landing was
-  // approved to get there (or predates the gate) — closing it is free, never a
-  // second approval on the same card.
-  if (msg.state === "landing") return false;
-  if (msg.noReview) return false;
-  return !approvedByHuman(msg);
-}
-
-// Refusal text for agentMoveNeedsApproval — shared by store.moveTask's own gate
-// and mcp.js's close_issue pre-check (which must refuse before writing anything,
-// so it composes the same words without going through moveTask first).
-function agentApprovalRequiredText(id, toState) {
-  return `${id} needs the human's approval before moving to ${toState}: deliver with reply_to_message kind "done" and wait for the human's approval, or the task must have been created with no_review.`;
-}
 
 // The retrospective's three fixed points — every point of enforcement (the
 // close/move refusal, the tool descriptions that mention it) shares this one
@@ -239,9 +203,6 @@ const Lifecycle = {
   stateAfterReply,
   stateAfterAgentReply,
   APPROVAL_TEXT_RE,
-  approvedByHuman,
-  agentMoveNeedsApproval,
-  agentApprovalRequiredText,
   RETRO_TEMPLATE_TEXT,
   retroRequiredText,
   activeBlockers,

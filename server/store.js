@@ -9,8 +9,6 @@ const {
   stateAfterReply,
   stateAfterAgentReply,
   isBlocked,
-  agentMoveNeedsApproval,
-  agentApprovalRequiredText,
   retroRequiredText,
   APPROVAL_TEXT_RE,
   currentPlayerReportTitle,
@@ -96,7 +94,7 @@ function migrateStates(s) {
       const thread = m.thread || [];
       const last = thread[thread.length - 1];
       if (last && last.from === "agent" && last.kind === "question") m.state = "questions";
-      else if (last && last.from === "agent" && last.kind === "done") m.state = "approbation";
+      else if (last && last.from === "agent" && last.kind === "done") m.state = "landing";
       else m.state = "in_progress";
     } else if (m.direction === "agent") {
       m.state = KIND_TO_STATE[m.kind] || "questions";
@@ -431,8 +429,8 @@ function createTask({ title, context, project, blockedBy, priority, noReview, ta
   if (blockedBy && blockedBy.length) msg.blockedBy = assignBlockers(id, blockedBy);
   if (priority !== undefined) msg.priority = priority;
   msg.tags = normalizedTags;
-  // Opt-out, at creation: some tasks legitimately never need his review before
-  // landing/closing (see agentMoveNeedsApproval) — still an ordinary visible card.
+  // Kept as a card property for the tools' review policy (no code reviewer); the board
+  // itself no longer gates landing/closing on the human (2026-11-03).
   if (noReview) msg.noReview = true;
   state.messages.push(msg);
   save(state, { author: "agent", kind: "created" });
@@ -483,18 +481,12 @@ function moveTask(id, newState, note, opts = {}) {
     if (!decision || decision.error) throw new Error("OWNER DECISION REQUIRED: provide one current question; progress belongs in En cours");
   }
 
-  // The bypass this gate exists to close: an agent moving straight to landing/
-  // closed, skipping the human's approbation review. Only actor "agent" is
-  // gated — the web route (human dragging a card) never passes actor, so it
-  // stays unrestricted. Thrown before any mutation below.
-  if (actor === "agent" && agentMoveNeedsApproval(msg, newState)) {
-    throw new Error(agentApprovalRequiredText(id, newState));
-  }
+  // No approval gate on landing/closed: PL skips the approbation column and tests
+  // the builds instead (2026-11-03). A real decision still goes through questions.
 
   // Closing needs a retrospective too — about the WORK, not the review, so it
   // applies regardless of landing state or no_review (a landing card still
-  // needs its retro to close). Checked after the approval gate, before any
-  // mutation, so a doubly-failing card reports approval first. This is the
+  // needs its retro to close). Checked before any mutation. This is the
   // gate that closes the move_task({state:"closed"}) bypass around
   // close_issue's own retro check.
   if (actor === "agent" && newState === "closed" && !msg.retro) {
@@ -761,7 +753,7 @@ function mergeRetro(msg, text) {
 
 // Agent tells the human an issue they filed is resolved, without removing the card —
 // the human archives it themselves once satisfied. Also applies the kind's kanban
-// transition (question -> questions, done -> approbation, update -> no move) so
+// transition (question -> questions, done -> landing, update -> no move) so
 // callers (mcp.js) don't have to — the transition policy lives here, once.
 function agentReply(id, text, kind = "update", opts = {}) {
   const { retro, agent } = opts;
@@ -821,13 +813,10 @@ function humanThreadNote(id, text) {
 // yet) — send it back to backlog for a fresh cycle. Never called by the agent/MCP
 // (see web.js's /reopen route: actor human, no gate).
 //
-// A fresh cycle means the PRIOR approval must be retracted, or agentMoveNeedsApproval
-// (shared/lifecycle.js) would let the agent skip straight back to landing/closed
-// without re-earning it: an agent-direction card records approval as reply.decision
-// (cleared here, rest of reply kept as history), while a human-direction card's
-// approval is read off the latest human thread entry — appending this note as the
-// new tail already retracts it there (approvedByHuman never reads reply.decision
-// on a human-direction card), so nothing else is needed on that side.
+// A fresh cycle retracts the PRIOR approval: an agent-direction card records it as
+// reply.decision (cleared here, rest of reply kept as history), while a
+// human-direction card's approval is read off the latest human thread entry —
+// appending this note as the new tail already retracts it there.
 function reopen(id, note) {
   const msg = state.messages.find((m) => m.id === id);
   if (!msg) throw new Error(`No message ${id}`);

@@ -31,12 +31,12 @@ test("lastThreadEntry returns the last thread item, or undefined for no/empty th
   assert.equal(Lifecycle.lastThreadEntry({ thread: [{ from: "agent", text: "a" }, t2] }), t2);
 });
 
-test("isActionableThreadEntry: only an agent question/done entry is actionable", () => {
+test("isActionableThreadEntry: only an agent question is actionable; a done lands without his approval (2026-11-03)", () => {
   assert.equal(Lifecycle.isActionableThreadEntry(undefined), false);
   assert.equal(Lifecycle.isActionableThreadEntry({ from: "human", kind: "question" }), false);
   assert.equal(Lifecycle.isActionableThreadEntry({ from: "agent", kind: "update" }), false);
   assert.equal(Lifecycle.isActionableThreadEntry({ from: "agent", kind: "question" }), true);
-  assert.equal(Lifecycle.isActionableThreadEntry({ from: "agent", kind: "done" }), true);
+  assert.equal(Lifecycle.isActionableThreadEntry({ from: "agent", kind: "done" }), false);
 });
 
 test("unseenActionable: true only when the last actionable entry postdates threadSeenAt", () => {
@@ -63,36 +63,17 @@ test("stateAfterReply: approved -> landing, otherwise in_progress, never backwar
   assert.equal(Lifecycle.stateAfterReply("landing", "iteration"), "landing");
 });
 
-test("stateAfterAgentReply: question -> questions, done -> approbation, update -> null (no move)", () => {
+test("stateAfterAgentReply: question -> questions, done -> landing (no approbation step), update -> null (no move)", () => {
   assert.equal(Lifecycle.stateAfterAgentReply("question"), "questions");
-  assert.equal(Lifecycle.stateAfterAgentReply("done"), "approbation");
+  assert.equal(Lifecycle.stateAfterAgentReply("done"), "landing");
   assert.equal(Lifecycle.stateAfterAgentReply("update"), null);
 });
 
-// --- agentMoveNeedsApproval (agent bypass gate) -----------------------------
+// --- no approbation gate (PL 2026-11-03) -----------------------------------
 
-test("agentMoveNeedsApproval: blocks a move to landing/closed by default", () => {
-  assert.equal(Lifecycle.agentMoveNeedsApproval({}, "landing"), true);
-  assert.equal(Lifecycle.agentMoveNeedsApproval({}, "closed"), true);
-});
-
-test("agentMoveNeedsApproval: never blocks any other target state", () => {
-  for (const state of ["backlog", "in_progress", "questions", "approbation"]) {
-    assert.equal(Lifecycle.agentMoveNeedsApproval({}, state), false);
-  }
-});
-
-test("agentMoveNeedsApproval: a noReview card is exempt, even with no reply at all", () => {
-  assert.equal(Lifecycle.agentMoveNeedsApproval({ noReview: true }, "landing"), false);
-  assert.equal(Lifecycle.agentMoveNeedsApproval({ noReview: true }, "closed"), false);
-});
-
-test("agentMoveNeedsApproval: an approved reply exempts it; any other decision (or none) still blocks", () => {
-  // direction "agent": only agent-direction cards ever carry a reply field.
-  assert.equal(Lifecycle.agentMoveNeedsApproval({ direction: "agent", reply: { decision: "approved" } }, "landing"), false);
-  assert.equal(Lifecycle.agentMoveNeedsApproval({ direction: "agent", reply: { decision: "approved" } }, "closed"), false);
-  assert.equal(Lifecycle.agentMoveNeedsApproval({ direction: "agent", reply: { decision: "iteration" } }, "landing"), true);
-  assert.equal(Lifecycle.agentMoveNeedsApproval({ direction: "agent", reply: {} }, "landing"), true);
+test("no approval gate: lifecycle exports no landing/closed approval predicate any more", () => {
+  assert.equal(Lifecycle.agentMoveNeedsApproval, undefined);
+  assert.equal(Lifecycle.approvedByHuman, undefined);
 });
 
 // --- blockedBy -------------------------------------------------------------
@@ -165,55 +146,6 @@ test("awaitingAgent: a backlog card is never awaiting, whatever its thread or st
     Lifecycle.awaitingAgent({ direction: "human", state: "in_progress", thread: [{ from: "human", text: "plus d'infos" }] }),
     true
   );
-});
-
-test("approvedByHuman: agent-direction reads the recorded reply decision", () => {
-  assert.equal(Lifecycle.approvedByHuman({ direction: "agent", reply: { decision: "approved" } }), true);
-  assert.equal(Lifecycle.approvedByHuman({ direction: "agent", reply: { decision: "commented" } }), false);
-  assert.equal(Lifecycle.approvedByHuman({ direction: "agent" }), false);
-});
-
-test("approvedByHuman: human-direction reads the LATEST HUMAN thread entry, so an agent update never cancels an approval but a later human comment does", () => {
-  const approved = { direction: "human", thread: [{ from: "human", text: "Approuvé ✅" }] };
-  assert.equal(Lifecycle.approvedByHuman(approved), true);
-  const agentAfter = {
-    direction: "human",
-    thread: [
-      { from: "human", text: "Approuvé ✅" },
-      { from: "agent", text: "merging now", kind: "update" },
-    ],
-  };
-  assert.equal(Lifecycle.approvedByHuman(agentAfter), true);
-  const humanAfter = {
-    direction: "human",
-    thread: [
-      { from: "human", text: "Approuvé" },
-      { from: "human", text: "finalement à corriger: le menu clignote" },
-    ],
-  };
-  assert.equal(Lifecycle.approvedByHuman(humanAfter), false);
-  assert.equal(Lifecycle.approvedByHuman({ direction: "human", thread: [] }), false);
-});
-
-test("agentMoveNeedsApproval: landing -> closed is free — the approval was paid at the landing door", () => {
-  // A card in landing either was approved to get there or predates the gate;
-  // demanding a second approval to close would double-bill the human.
-  assert.equal(Lifecycle.agentMoveNeedsApproval({ direction: "human", state: "landing" }, "closed"), false);
-  // Entering landing or closed from a work state still needs the approval.
-  assert.equal(Lifecycle.agentMoveNeedsApproval({ direction: "human", state: "in_progress" }, "closed"), true);
-  assert.equal(Lifecycle.agentMoveNeedsApproval({ direction: "human", state: "approbation" }, "landing"), true);
-});
-
-test("agentMoveNeedsApproval: a human-direction card approved via thread note may land", () => {
-  const msg = {
-    direction: "human",
-    thread: [
-      { from: "agent", text: "done, see proof", kind: "done" },
-      { from: "human", text: "Approuvé ✅" },
-    ],
-  };
-  assert.equal(Lifecycle.agentMoveNeedsApproval(msg, "landing"), false);
-  assert.equal(Lifecycle.agentMoveNeedsApproval(msg, "closed"), false);
 });
 
 test("awaitingAgent: a closed card is never awaiting — the agent's reaction to an approval was the close itself", () => {
