@@ -343,6 +343,33 @@ test("DELETE /api/messages/:id cancels a human message", async () => {
   });
 });
 
+test("the × keeps the card: one 409 confirmation when open work waits on it, GET /api/deleted lists it, POST restore brings it back", async () => {
+  await withServer(async (base) => {
+    const blocker = store.createTask({ tags: ["unity-free"], title: "Blocker of an open card" });
+    const dependent = store.createTask({ tags: ["unity-free"], title: "Waits", blockedBy: [blocker.id] });
+    const url = `${base}/api/messages/${blocker.id}`;
+    const asked = await fetch(url, { method: "DELETE" });
+    assert.equal(asked.status, 409);
+    const { question } = await asked.json();
+    assert.ok(question.includes(`la carte ${dependent.id} attend qu'elle soit faite`), question);
+    assert.ok(store.list().some((m) => m.id === blocker.id));
+
+    const confirmed = await fetch(`${url}?confirm=1`, { method: "DELETE" });
+    assert.deepEqual(await confirmed.json(), { removed: 1, id: blocker.id, title: "Blocker of an open card" });
+    const reviews = await (await fetch(`${base}/api/reviews`)).json();
+    assert.equal(reviews.some((m) => m.id === blocker.id), false, "agents reading /api/reviews see it gone");
+    const deleted = await (await fetch(`${base}/api/deleted`)).json();
+    assert.ok(deleted.some((m) => m.id === blocker.id && m.deletedAt));
+
+    const restored = await fetch(`${url}/restore`, { method: "POST" });
+    assert.equal(restored.status, 200);
+    assert.equal((await restored.json()).id, blocker.id);
+    assert.ok(store.list().some((m) => m.id === blocker.id && m.state === "backlog"));
+    assert.equal((await fetch(`${url}/restore`, { method: "POST" })).status, 404);
+    assert.deepEqual(await (await fetch(`${base}/api/messages/does-not-exist`, { method: "DELETE" })).json(), { removed: 0 });
+  });
+});
+
 test("POST /api/messages/:id/reopen sends a closed card back to backlog with the given note; 404s on unknown id", async () => {
   await withServer(async (base) => {
     const unknown = await fetch(`${base}/api/messages/does-not-exist/reopen`, {

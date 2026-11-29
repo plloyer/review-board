@@ -168,7 +168,7 @@ function missingTextRefs(text) {
 // Stateless HTTP has no tools/list_changed channel, so the version rides every
 // await_replies trailer instead — a session that connected under an older
 // version learns from the delivery text that its cached tool list is stale.
-const TOOLS_VERSION = "v17"; // v17: answer mode on 3+ answer questions, ticked answers + typed text (PL 2026-11-29); v16: no approbation step, done -> landing (PL 2026-11-03); v15: card scope (Estimate line) on create_task/send_message; v14: required work tags; v13: scoped, bounded get_message
+const TOOLS_VERSION = "v18"; // v18: the human's × is a recoverable delete, list_deleted + restore_card (2026-11-29); v17: answer mode on 3+ answer questions, ticked answers + typed text (PL 2026-11-29); v16: no approbation step, done -> landing (PL 2026-11-03); v15: card scope (Estimate line) on create_task/send_message; v14: required work tags; v13: scoped, bounded get_message
 
 function buildServer() {
   // The workflow travels with the MCP handshake so every client learns it without
@@ -187,6 +187,7 @@ function buildServer() {
     "Proof files must be readable by the BOARD's machine. Running elsewhere? First POST the bytes: /api/upload {dataUrl, filename} -> {path}, then reference THAT path. A path from your own disk renders as a broken image on his board.",
     "Reviewed -> merge (the card is in landing) -> close_issue once merged. He tests the builds and files what is wrong as a new card or a comment on the closed card.",
     "He refuses -> the card returns to in_progress; iterate.",
+    "A card the human deletes with the board's × is gone from list_messages like a withdrawn one, but kept: list_deleted shows it, restore_card puts it back under its own id.",
     "Board bug or missing tool? request_change — never patch the board yourself.",
     "Every card needs a retrospective before it can close. The work is usually a subagent's: REQUIRE your subagent to end its final report with the three-point retro, and attach it to your kind:done delivery (reply_to_message retro param); close_issue also accepts it late but will refuse a card with none.",
   ].join("\n");
@@ -361,6 +362,34 @@ function buildServer() {
     async ({ ids }) => {
       const removed = store.withdraw(ids);
       return { content: [{ type: "text", text: `Withdrew ${removed} message(s)` }] };
+    }
+  );
+
+  server.registerTool(
+    "list_deleted",
+    {
+      description:
+        "List the cards the human deleted with the board's ×, newest first (id, column it left, deleted at, title). A deleted card is gone from list_messages and the board; restore_card puts it back.",
+      inputSchema: {},
+    },
+    async () => {
+      const rows = [...store.listDeleted()]
+        .reverse()
+        .map((m) => `${m.id} [${m.state}] deleted ${m.deletedAt} — ${m.title}`);
+      return { content: [{ type: "text", text: rows.length ? rows.join("\n") : "No deleted card" }] };
+    }
+  );
+
+  server.registerTool(
+    "restore_card",
+    {
+      description:
+        "Put a card the human deleted back on the board under its own id, in the column it left, with its thread, tags, priority and blockers.",
+      inputSchema: { id: z.string() },
+    },
+    async ({ id }) => {
+      const card = store.restoreCard(id, "agent");
+      return { content: [{ type: "text", text: `Restored ${card.id} to ${card.state}` }] };
     }
   );
 

@@ -715,3 +715,23 @@ test("MCP validates every Questions message before committing a mixed batch", as
   assert.equal(store.addAgentMessage({ title: "A real note", kind: "note" }).id, "r1");
   await client.close();
 });
+
+test("list_deleted and restore_card bring back a card the human deleted with the ×, under its own id", async () => {
+  const { store, mcp } = freshServer();
+  const client = await connectedClient(mcp);
+  try {
+    const card = store.createTask({ tags: ["unity-free"], title: "Deleted by mistake", priority: 1 });
+    assert.equal((await client.callTool({ name: "list_deleted", arguments: {} })).content[0].text, "No deleted card");
+    store.deleteCard(card.id);
+    const listed = (await client.callTool({ name: "list_deleted", arguments: {} })).content[0].text;
+    assert.match(listed, /^u1 \[backlog\] deleted \S+ — Deleted by mistake$/);
+    const restored = await client.callTool({ name: "restore_card", arguments: { id: card.id } });
+    assert.equal(restored.content[0].text, `Restored ${card.id} to backlog`);
+    assert.equal(store.list().find((m) => m.id === card.id).priority, 1);
+    const again = await client.callTool({ name: "restore_card", arguments: { id: card.id } });
+    assert.equal(again.isError, true);
+    assert.match(client.getInstructions(), /list_deleted shows it, restore_card puts it back/);
+  } finally {
+    await client.close();
+  }
+});

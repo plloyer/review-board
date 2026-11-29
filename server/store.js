@@ -108,11 +108,12 @@ function load() {
   try {
     raw = fs.readFileSync(DATA_FILE, "utf8");
   } catch {
-    return { nextAgentId: 1, nextHumanId: 1, messages: [], history: [], pendingUnblockNotices: [] };
+    return { nextAgentId: 1, nextHumanId: 1, messages: [], history: [], deleted: [], pendingUnblockNotices: [] };
   }
   try {
     const s = JSON.parse(raw);
     if (!s.history) s.history = []; // back-compat with files written before history existed
+    if (!s.deleted) s.deleted = []; // back-compat, ditto (the soft-deleted cards, 2026-11-29)
     if (!s.pendingUnblockNotices) s.pendingUnblockNotices = []; // back-compat, ditto
     return migrateStates(s);
   } catch (err) {
@@ -124,7 +125,7 @@ function load() {
       console.error(`review-board: failed to back up corrupt ${DATA_FILE}:`, copyErr);
     }
     console.error(`review-board: ${DATA_FILE} is corrupt, backed up to ${backup} and starting fresh:`, err);
-    return { nextAgentId: 1, nextHumanId: 1, messages: [], history: [], pendingUnblockNotices: [] };
+    return { nextAgentId: 1, nextHumanId: 1, messages: [], history: [], deleted: [], pendingUnblockNotices: [] };
   }
 }
 
@@ -145,7 +146,7 @@ function save(state, metadata = {}) {
     let kind = metadata.kind || "change";
     if (!previous) {
       author = metadata.author || (card.direction === "human" ? "human" : "agent");
-      kind = card.replyTo ? "delivery" : "created";
+      kind = metadata.kind === "restored" ? "restored" : card.replyTo ? "delivery" : "created";
     } else if (JSON.stringify(previous.reply) !== JSON.stringify(card.reply)) {
       author = "human";
       kind = card.reply && card.reply.decision === "approved" ? "approval" : "reply";
@@ -161,7 +162,9 @@ function save(state, metadata = {}) {
     appendEvent(event);
   }
   for (const id of persistedCards.keys()) {
-    if (!current.has(id)) appendEvent({ cardId: id, kind: "removed", author: metadata.author || "agent" });
+    if (!current.has(id)) {
+      appendEvent({ cardId: id, kind: "removed", author: metadata.author || "agent", ...(metadata.reason && { reason: metadata.reason }) });
+    }
   }
   commitJournal(state, sequence);
   persistedCards = current;
@@ -873,6 +876,73 @@ function archive(id) {
   return msg;
 }
 
+// The board's × (PL lost seven backlog cards to one click each, 2026-11-29): a deleted card
+// leaves the board and the agents' view exactly as a withdrawn one does (/api/reviews, the
+// journal's "removed"), but is kept whole in state.deleted so restoreCard puts it back.
+const FINISHED_STATES = ["landing", "closed"];
+
+// Why deleting `msg` needs one confirmation, in plain French; empty when one click is safe.
+function deletionReasons(msg) {
+  if (FINISHED_STATES.includes(msg.state)) return [];
+  const reasons = [];
+  const waiting = state.messages.filter(
+    (m) => m.id !== msg.id && !FINISHED_STATES.includes(m.state) && (m.blockedBy || []).includes(msg.id)
+  );
+  if (waiting.length === 1) reasons.push(`la carte ${waiting[0].id} attend qu'elle soit faite`);
+  if (waiting.length > 1) reasons.push(`${waiting.length} cartes attendent qu'elle soit faite (${waiting.map((m) => m.id).join(", ")})`);
+  if (msg.agent || msg.state === "in_progress") reasons.push("un agent travaille encore dessus");
+  return reasons;
+}
+
+// Returns {deleted} or, when the card still matters to open work and `confirmed` is false,
+// {needsConfirmation, reasons, question} without touching anything.
+function deleteCard(id, { confirmed = false, actor = "human" } = {}) {
+  const msg = state.messages.find((m) => m.id === id);
+  if (!msg) throw new Error(`No message ${id}`);
+  const reasons = deletionReasons(msg);
+  if (reasons.length && !confirmed) {
+    const question = `Cette carte n'est pas finie : ${reasons.join(" et ")}. La supprimer quand même ? Tu pourras la restaurer depuis « Cartes supprimées ».`;
+    return { needsConfirmation: true, reasons, question };
+  }
+  // Same bookkeeping as withdraw(): its dependents may be free now, its own notice is moot.
+  const dependents = state.messages.filter((m) => m.id !== id && (m.blockedBy || []).includes(id));
+  const wasBlocked = new Map(dependents.map((d) => [d.id, isBlocked(d, state.messages)]));
+  state.messages = state.messages.filter((m) => m.id !== id);
+  state.pendingUnblockNotices = state.pendingUnblockNotices.filter((n) => n.id !== id);
+  queueUnblockNotices(dependents, wasBlocked);
+  const deleted = { ...msg, deletedAt: new Date().toISOString(), deletedBy: actor };
+  state.deleted.push(deleted);
+  save(state, { author: actor, kind: "removed", reason: "deleted" });
+  emitChange();
+  return { deleted };
+}
+
+// Puts a deleted card back on the board under its own id, in the column it left, whole.
+function restoreCard(id, actor = "human") {
+  const index = state.deleted.findIndex((m) => m.id === id);
+  if (index < 0) throw new Error(`No deleted card ${id}`);
+  if (state.messages.some((m) => m.id === id) || state.history.some((m) => m.id === id)) {
+    throw new Error(`${id} is already on the board`);
+  }
+  const card = { ...state.deleted[index] };
+  delete card.deletedAt;
+  delete card.deletedBy;
+  state.deleted.splice(index, 1);
+  state.messages.push(card);
+  // Its unfinished return blocks its dependents again: an unblock notice its deletion queued is now false.
+  const reblocked = new Set(
+    state.messages.filter((m) => (m.blockedBy || []).includes(id) && isBlocked(m, state.messages)).map((m) => m.id)
+  );
+  state.pendingUnblockNotices = state.pendingUnblockNotices.filter((n) => !reblocked.has(n.id));
+  save(state, { author: actor, kind: "restored" });
+  emitChange();
+  return card;
+}
+
+function listDeleted() {
+  return state.deleted;
+}
+
 module.exports = {
   getMessage,
   recordExecutionEvent,
@@ -903,6 +973,9 @@ module.exports = {
   reopen,
   markThreadSeen,
   archive,
+  deleteCard,
+  restoreCard,
+  listDeleted,
   history,
   uniqueUploadName,
   events,

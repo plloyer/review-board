@@ -1189,3 +1189,76 @@ test("an agent never parks a started card in backlog to wait for a machine; anot
   store.moveTask(card.id, "backlog", null);  // PL dragging the card stays unrestricted
   assert.equal(store.list().find((m) => m.id === card.id).state, "backlog");
 });
+
+// --- the board's × is a recoverable delete (deleteCard / restoreCard, 2026-11-29) ---
+
+test("deleteCard takes a card off the board whole, survives a restart, and restoreCard puts it back under its id", () => {
+  const { store, dir } = freshStore();
+  const blocker = store.createTask({ tags: ["unity-free"], title: "Blocker" });
+  const card = store.createTask({ tags: ["unity", "windows"], title: "Seven of these", priority: 1, blockedBy: [blocker.id] });
+  store.agentReply(card.id, "a note in its thread");
+  const before = JSON.parse(JSON.stringify(store.list().find((m) => m.id === card.id)));
+
+  assert.ok(store.deleteCard(card.id).deleted.deletedAt);
+  assert.equal(store.list().some((m) => m.id === card.id), false, "gone from the board and /api/reviews");
+  const removed = store.replayEvents(0).events.filter((event) => event.cardId === card.id).at(-1);
+  assert.deepEqual([removed.kind, removed.reason, removed.author], ["removed", "deleted", "human"]);
+
+  delete require.cache[require.resolve("../server/store")];
+  process.env.REVIEW_BOARD_DATA_DIR = dir;
+  const restarted = require("../server/store");
+  assert.deepEqual(restarted.listDeleted().map((m) => m.id), [card.id], "kept in the store across a restart");
+
+  const restored = restarted.restoreCard(card.id);
+  assert.deepEqual(restored, before, "same id, column, thread, tags, priority and blockers");
+  assert.deepEqual(restarted.listDeleted(), []);
+  assert.ok(restarted.list().some((m) => m.id === card.id));
+  assert.equal(restarted.replayEvents(0).events.filter((event) => event.cardId === card.id).at(-1).kind, "restored");
+});
+
+test("deleteCard asks one French confirmation only for an unfinished card open work waits on or an agent works", () => {
+  const { store } = freshStore();
+  const plain = store.createTask({ tags: ["unity-free"], title: "Plain backlog" });
+  assert.ok(store.deleteCard(plain.id).deleted, "a card nothing waits on deletes in one call");
+
+  const blocker = store.createTask({ tags: ["unity-free"], title: "Blocker" });
+  const dependent = store.createTask({ tags: ["unity-free"], title: "Dependent", blockedBy: [blocker.id] });
+  const closedDependent = store.createTask({ tags: ["unity-free"], title: "Closed dependent", blockedBy: [blocker.id] });
+  store.moveTask(closedDependent.id, "closed");
+  const asked = store.deleteCard(blocker.id);
+  assert.equal(asked.needsConfirmation, true);
+  assert.deepEqual(asked.reasons, [`la carte ${dependent.id} attend qu'elle soit faite`], "a closed dependent does not count");
+  assert.match(asked.question, /^Cette carte n'est pas finie : .* La supprimer quand même \?/);
+  assert.ok(store.list().some((m) => m.id === blocker.id), "nothing moves before the confirmation");
+
+  const worked = store.createTask({ tags: ["unity-free"], title: "Being worked" });
+  store.moveTask(worked.id, "in_progress", null, { agent: AGENT });
+  assert.deepEqual(store.deleteCard(worked.id).reasons, ["un agent travaille encore dessus"]);
+  assert.ok(store.deleteCard(worked.id, { confirmed: true }).deleted);
+
+  const landed = store.createTask({ tags: ["unity-free"], title: "Landed blocker" });
+  store.createTask({ tags: ["unity-free"], title: "Waits on landed", blockedBy: [landed.id] });
+  store.moveTask(landed.id, "landing", null, { agent: AGENT });
+  assert.ok(store.deleteCard(landed.id).deleted, "a finished card deletes in one call");
+});
+
+test("deleting a blocker frees its dependent and restoring it blocks the dependent again", () => {
+  const { store } = freshStore();
+  const blocker = store.createTask({ tags: ["unity-free"], title: "Blocker" });
+  const dependent = store.createTask({ tags: ["unity-free"], title: "Dependent", blockedBy: [blocker.id] });
+  store.acknowledge([dependent.id]); // its own delivery would mask the notice
+  store.deleteCard(blocker.id, { confirmed: true });
+  assert.equal(Lifecycle.isBlocked(store.list().find((m) => m.id === dependent.id), store.list()), false);
+  assert.ok(store.peekDeliverable().some((m) => m.id === dependent.id && m.unblockNotice));
+  store.restoreCard(blocker.id);
+  assert.equal(Lifecycle.isBlocked(store.list().find((m) => m.id === dependent.id), store.list()), true);
+  assert.equal(store.peekDeliverable().some((m) => m.id === dependent.id && m.unblockNotice), false, "the false notice is dropped");
+});
+
+test("restoreCard refuses an id that was never deleted", () => {
+  const { store } = freshStore();
+  const live = store.createTask({ tags: ["unity-free"], title: "Live" });
+  assert.throws(() => store.restoreCard(live.id), /No deleted card/);
+  assert.throws(() => store.restoreCard("u999"), /No deleted card u999/);
+  assert.throws(() => store.deleteCard("u999"), /No message u999/);
+});

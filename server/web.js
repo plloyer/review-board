@@ -178,10 +178,25 @@ function createApp({ clipboard } = {}) {
     }
   });
 
+  // The board's ×: a recoverable delete (store.deleteCard). A card still needed by open work
+  // answers 409 with the French question until the human confirms with ?confirm=1.
   web.delete("/api/messages/:id", (req, res) => {
     const msg = store.list().find((m) => m.id === req.params.id);
-    if (msg && msg.direction !== "human") return res.status(400).json({ error: "not a human message" });
-    res.json({ removed: store.withdraw([req.params.id], "human") });
+    if (!msg) return res.json({ removed: 0 });
+    if (msg.direction !== "human") return res.status(400).json({ error: "not a human message" });
+    const result = store.deleteCard(msg.id, { confirmed: req.query.confirm === "1", actor: "human" });
+    if (result.needsConfirmation) return res.status(409).json(result);
+    res.json({ removed: 1, id: msg.id, title: msg.title });
+  });
+
+  web.get("/api/deleted", (_req, res) => res.json(store.listDeleted()));
+
+  web.post("/api/messages/:id/restore", (req, res) => {
+    try {
+      res.json(store.restoreCard(req.params.id, "human"));
+    } catch (err) {
+      res.status(404).json({ error: String(err.message || err) });
+    }
   });
 
   web.post("/api/messages/:id/archive", (req, res) => {
