@@ -294,17 +294,58 @@ function pasteLog(entry) {
 
 // A paste that silently attaches nothing reads as "the app ate my screenshot" —
 // surface the failure where the user is looking.
-function showToast(text) {
+// `action` ({label, run}) adds one button (the ×'s "Annuler") and keeps the toast up longer.
+// The toast is red (a failure) unless `calm`, or it carries an action.
+function showToast(text, action, { calm = false } = {}) {
   let toast = document.getElementById("toast");
   if (!toast) {
     toast = document.createElement("div");
     toast.id = "toast";
     document.body.appendChild(toast);
   }
-  toast.textContent = text;
+  toast.replaceChildren(document.createTextNode(text));
+  if (action) {
+    const button = document.createElement("button");
+    button.className = "toast-action";
+    button.textContent = action.label;
+    button.addEventListener("click", () => {
+      toast.classList.remove("visible");
+      action.run();
+    });
+    toast.append(button);
+  }
+  toast.classList.toggle("actionable", Boolean(action));
+  toast.classList.toggle("calm", calm || Boolean(action));
   toast.classList.add("visible");
   clearTimeout(showToast._timer);
-  showToast._timer = setTimeout(() => toast.classList.remove("visible"), 5000);
+  showToast._timer = setTimeout(() => toast.classList.remove("visible"), action ? 8000 : 5000);
+}
+
+// The ×: a recoverable delete. A card still needed by open work asks once with the server's
+// French question; then "Annuler" stays up a few seconds, and « Cartes supprimées » keeps it.
+async function deleteWithUndo(msg) {
+  const url = `/api/messages/${encodeURIComponent(msg.id)}`;
+  let res = await fetch(url, { method: "DELETE" });
+  if (res.status === 409) {
+    const { question } = await res.json();
+    if (!window.confirm(question)) return;
+    res = await fetch(`${url}?confirm=1`, { method: "DELETE" });
+  }
+  if (!res.ok) {
+    showToast("La suppression a échoué");
+    return;
+  }
+  await refresh(true);
+  const title = String(msg.title || msg.id);
+  const shortTitle = title.length > 60 ? `${title.slice(0, 59)}…` : title;
+  showToast(`Carte supprimée : « ${shortTitle} »`, { label: "Annuler", run: () => restoreDeleted(msg.id) });
+}
+
+async function restoreDeleted(id) {
+  const res = await fetch(`/api/messages/${encodeURIComponent(id)}/restore`, { method: "POST" });
+  if (res.ok) showToast("Carte restaurée", null, { calm: true });
+  else showToast("La restauration a échoué");
+  refresh(true);
 }
 
 async function handlePasteAttach(e, key) {
@@ -791,7 +832,7 @@ function sentCard(msg, delivered) {
     el.className = view.className + (expanded ? " expanded" : "");
     // "Approuver" shows whenever the last thread entry needs a human (question/done),
     // seen or not — narrower than the dot's "unseen" highlight.
-    const cancelBtn = view.cancelable ? `<button class="cancel-sent" title="Cancel this message">×</button>` : "";
+    const cancelBtn = view.cancelable ? `<button class="cancel-sent" title="Supprimer">×</button>` : "";
     const approveBtn = view.approveBtn ? `<button class="approve-issue-btn">✅ Approuver</button>` : "";
 
     if (expanded) {
@@ -862,7 +903,7 @@ function sentCard(msg, delivered) {
       return;
     }
     if (e.target.closest(".cancel-sent")) {
-      fetch(`/api/messages/${msg.id}`, { method: "DELETE" }).then(() => refresh(true));
+      deleteWithUndo(msg);
       return;
     }
     if (e.target.closest(".send-comment")) {
@@ -1065,7 +1106,7 @@ function compactCard(msg, blockedInfo) {
       return;
     }
     if (e.target.closest(".cancel-sent")) {
-      fetch(`/api/messages/${msg.id}`, { method: "DELETE" }).then(() => refresh(true));
+      deleteWithUndo(msg);
       return;
     }
     if (e.target.closest("button, textarea, input, label, a")) return;
@@ -1505,8 +1546,9 @@ async function refresh(force) {
   if (force !== true && document.querySelector(".lightbox")) return;
 
   const myToken = ++refreshToken;
-  const [live, history] = await Promise.all([fetchJSON("/api/reviews"), fetchJSON("/api/history")]);
+  const [live, history, deleted] = await Promise.all([fetchJSON("/api/reviews"), fetchJSON("/api/history"), fetchJSON("/api/deleted")]);
   if (myToken !== refreshToken) return;
+  renderDeleted(deleted);
 
   // Stale pendingImages/expandedSent/pendingDrafts entries (msg archived/deleted
   // elsewhere) never get cleaned up on their own — prune anything whose id no
@@ -1639,6 +1681,32 @@ function toggleHistory() {
 }
 document.getElementById("historyToggle").addEventListener("click", toggleHistory);
 document.getElementById("historyHint").addEventListener("click", toggleHistory);
+
+// « Cartes supprimées »: one folded line while it holds a card from the last 30 days.
+let showDeleted = false;
+function renderDeleted(deleted) {
+  const rows = window.Views.deletedRowsHTML(deleted);
+  document.getElementById("blockDeleted").classList.toggle("hidden", rows.length === 0);
+  document.getElementById("countDeleted").textContent = rows.length ? String(rows.length) : "";
+  document.getElementById("deletedToggle").textContent = showDeleted ? "Masquer" : "Afficher →";
+  const list = document.getElementById("cardsDeleted");
+  list.hidden = !showDeleted;
+  const html = rows.join("");
+  if (list.dataset.sig !== html) {
+    list.innerHTML = html;
+    list.dataset.sig = html;
+  }
+}
+document.getElementById("deletedToggle").addEventListener("click", () => {
+  showDeleted = !showDeleted;
+  refresh(true);
+});
+document.getElementById("cardsDeleted").addEventListener("click", (e) => {
+  const button = e.target.closest(".restore-btn");
+  if (!button) return;
+  button.disabled = true;
+  restoreDeleted(button.closest("[data-deleted-id]").dataset.deletedId);
+});
 
 function renderComposeChips() {
   renderPendingChips(document.getElementById("composeChips"), "compose");

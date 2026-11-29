@@ -581,7 +581,7 @@ function deriveCompactView(msg, { blockedBy = [], pendingCounts } = {}) {
     const cardIdentifier = `<span class="ccard-id">${esc(msg.id)}</span>`;
     // The × belongs to backlog cards only: once a card left backlog it never shows.
     const undelivered = msg.state === "backlog" && msg.direction === "human" && !msg.replyTo && !msg.lastDeliveredAt && !msg.acknowledgedAt;
-    const cancelBtn = undelivered ? `<button class="cancel-sent" title="Annuler">×</button>` : "";
+    const cancelBtn = undelivered ? `<button class="cancel-sent" title="Supprimer">×</button>` : "";
 
     // Répondu subsection: his word is the latest event, the agent hasn't reacted
     // yet — grayed, no action row (except the one exception below), just a
@@ -814,6 +814,21 @@ function deriveOverlayView(msg, { blockedBy = [], pendingCounts } = {}) {
 // Header/rail count and Répondu-divider count for one column, from the two lists
 // the column renders (active cards, Répondu cards). One source for refresh() and
 // the optimistic archive, so the badge always equals what the column shows.
+// « Cartes supprimées »: the cards the × deleted in the last DELETED_LIST_DAYS days, newest
+// first, each with its Restaurer button (an older one stays restorable by id: board.py restore).
+const DELETED_LIST_DAYS = 30;
+function deletedRowsHTML(deleted, now = Date.now()) {
+  const since = now - DELETED_LIST_DAYS * 86400000;
+  return deleted
+    .filter((m) => Date.parse(m.deletedAt) >= since)
+    .sort((a, b) => Date.parse(b.deletedAt) - Date.parse(a.deletedAt))
+    .map((m) => `<div class="deleted-row" data-deleted-id="${esc(m.id)}">` +
+      `<span class="deleted-id">${esc(m.id)}</span>` +
+      `<span class="deleted-title">${esc(m.title)}</span>` +
+      `<span class="deleted-when">${esc(formatStamp(m.deletedAt, now))}</span>` +
+      `<button class="restore-btn">Restaurer</button></div>`);
+}
+
 function columnCountTexts(activeCount, answeredCount) {
   const total = activeCount + answeredCount;
   return {
@@ -853,6 +868,7 @@ const Views = {
   messageFingerprint,
   pruneViewCache,
   columnCountTexts,
+  deletedRowsHTML,
 };
 
 if (typeof module !== "undefined") module.exports = Views;

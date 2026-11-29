@@ -308,6 +308,20 @@ header.drag-over { outline: 2px dashed #4a90d9; outline-offset: -2px; }
 
 #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #7a2e2e; color: #fff; padding: 10px 18px; border-radius: 8px; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity 0.3s; z-index: 400; }
 #toast.visible { opacity: 1; }
+/* The ×'s toast carries "Annuler": clickable while shown, and it wraps instead of overflowing a phone. */
+#toast.calm { background: #2a2a2e; border: 1px solid #44444a; }
+#toast.actionable { display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; }
+#toast.actionable.visible { pointer-events: auto; }
+#toast .toast-action { flex-shrink: 0; background: #ecebe8; color: #151517; border: none; font-weight: 700; padding: 8px 14px; }
+
+/* ---------- Cartes supprimées ---------- */
+#blockDeleted { flex-shrink: 0; max-height: 220px; overflow-y: auto; }
+#cardsDeleted[hidden] { display: none; }
+.deleted-row { display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: #19191c; border: 1px solid #26262a; border-radius: 8px; font-size: 13px; }
+.deleted-id { flex-shrink: 0; font-size: 11px; color: #6e7a86; font-variant-numeric: tabular-nums; }
+.deleted-title { flex: 1; min-width: 0; color: #a0a0a6; overflow-wrap: anywhere; }
+.deleted-when { flex-shrink: 0; font-size: 11px; color: #6e7a86; }
+.deleted-row .restore-btn { flex-shrink: 0; padding: 6px 12px; }
 
 /* ---------- Expanded overlay ---------- */
 .overlay-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; z-index: 150; }
@@ -368,7 +382,10 @@ body.overlay-open { overflow: hidden; }
   [data-state="backlog"] { order: 5; }
   [data-state="closed"] { order: 6; }
 
-  #blockHistory { max-height: none; overflow: visible; }
+  #blockHistory, #blockDeleted { max-height: none; overflow: visible; }
+  .deleted-row { flex-wrap: wrap; }
+  .deleted-title { flex-basis: 100%; order: 3; }
+  .deleted-when { margin-left: auto; }
   .section-header, .section-cards { padding-left: 14px; padding-right: 14px; }
 
   .overlay-panel { width: 94vw; height: 90vh; }

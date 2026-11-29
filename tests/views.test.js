@@ -766,3 +766,16 @@ test("malformed historical Questions displays missing decision without inventing
   assert.doesNotMatch(view.bodyHTML, /question-option/);
   assert.match(view.bodyHTML, /Je compare les erreurs/);
 });
+
+test("« Cartes supprimées » lists the last 30 days of deleted cards, newest first, escaped, each with Restaurer", () => {
+  const now = Date.parse("2026-11-29T12:00:00Z");
+  const day = 86400000;
+  const rows = Views.deletedRowsHTML([
+    { id: "u1", title: "Old", deletedAt: new Date(now - 31 * day).toISOString() },
+    { id: "u2", title: "<b>Older</b>", deletedAt: new Date(now - 29 * day).toISOString() },
+    { id: "u3", title: "Newest", deletedAt: new Date(now - 60000).toISOString() },
+  ], now);
+  assert.equal(rows.length, 2);
+  assert.match(rows[0], /data-deleted-id="u3".*Newest.*<button class="restore-btn">Restaurer<\/button>/);
+  assert.match(rows[1], /data-deleted-id="u2".*&lt;b&gt;Older&lt;\/b&gt;/);
+});
