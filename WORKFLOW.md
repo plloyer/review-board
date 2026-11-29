@@ -25,8 +25,11 @@ A `question` or `done` is the one box he reads, alone, without the notes before 
 - Everyday French. No file names, paths, ids, shas, code, abbreviations (TMP, SDF, 4K) or English
   workshop words (critic, build, worktree, baseline) unless he needs them. A card he needs is
   described first, its id in parentheses: "le lobby multijoueur (u781)".
-- Say what he will see in the game: which screen, where on it, what differs.
+- Say what he will see in the game: which screen, where on it, what differs. Say what was changed in
+  plain words before any figure.
 - One question: OUI / NON, or one line per option (`A : <what happens>`), then your recommendation.
+  Three or more options: add the line « une seule réponse » or « plusieurs réponses possibles ».
+  He ticks boxes and can always type; his reply reads `Choix : B, C`, then his own text.
 - Attach every image you mention, each labelled with what it shows.
 
 Bad (u812, his answer: "je sais pas de quoi tu parles"): « le critique visuel n'accepte notre

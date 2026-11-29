@@ -210,6 +210,22 @@ function labeledImagesHTML(html) {
   });
 }
 
+// The answers of an owner decision as boxes he ticks; the reply box beside them is always read
+// with them (app.js composes "Choix : B, C" + his text). A single-choice question keeps one tick.
+const MODE_LINE = {
+  single: "Une seule réponse",
+  multiple: "Plusieurs réponses possibles : coche toutes celles qui conviennent",
+  undeclared: "Coche une ou plusieurs réponses",
+};
+
+function questionChoicesHTML(decision) {
+  const mode = decision.mode === "multiple" && !decision.modeDeclared ? "undeclared" : decision.mode;
+  const boxes = decision.options.map((option) =>
+    `<label class="question-option"><input type="checkbox" class="question-choice" value="${encodeURIComponent(option)}" /><span>${esc(option)}</span></label>`).join("");
+  return `<p class="question-mode"><strong>${MODE_LINE[mode]}.</strong> Tu peux aussi écrire dans la boîte : je lis ton texte avec ce que tu coches.</p>
+    <div class="question-choices" data-mode="${decision.mode}">${boxes}</div>`;
+}
+
 function questionFirstBody(msg, { attachmentsHTML = "", includeDetails = false, includeRetro = false } = {}) {
   if (msg.state !== "questions") return null;
   const decision = Questions.latest(msg);
@@ -227,7 +243,7 @@ function questionFirstBody(msg, { attachmentsHTML = "", includeDetails = false, 
     ? `<p class="question-missing">Aucune décision précise à prendre n’est indiquée. Le suivi technique reste dans les détails.</p>`
     : `<section class="owner-decision">${introduction ? `<div class="question-context md">${markdownHTML(introduction)}</div>` : ""}
         <h3>Question</h3><p>${esc(decision.question)}</p>
-        <div class="question-choices">${msg.direction === "agent" ? optionsHTML(decision.options) : decision.options.map((option) => `<button class="question-option" data-opt="${encodeURIComponent(option)}">${esc(option)}</button>`).join("")}</div>
+        ${questionChoicesHTML(decision)}
         <p><strong>Recommandation :</strong> ${esc(decision.recommendation)}</p>
         <p><strong>Conséquence :</strong> ${esc(decision.consequence || "Non précisée dans cette ancienne question.")}</p>
         ${decision.details ? `<div class="md">${markdownHTML(decision.details)}</div>` : ""}</section>`;
@@ -605,7 +621,7 @@ function deriveCompactView(msg, { blockedBy = [], pendingCounts } = {}) {
       actionsHTML = `
         <div class="ccard-actions">
           ${msg.kind === "review" ? `<button class="approve-btn">✅ Approve</button>` : ""}
-          ${optionsHTML(decision && !decision.error ? decision.options : msg.options)}
+          ${decision && !decision.error ? questionChoicesHTML(decision) : optionsHTML(msg.options)}
           <textarea class="growable-text reply-text" rows="1" placeholder="Répondre…"></textarea>
           <label class="attach-btn">📎<input type="file" accept="image/*,video/*" class="attach-input" hidden /></label>
           <button class="send-reply">Reply</button>
@@ -616,7 +632,7 @@ function deriveCompactView(msg, { blockedBy = [], pendingCounts } = {}) {
       const approveBtn = core.canApprove ? `<button class="approve-issue-btn">✅ Approuver</button>` : "";
       actionsHTML = `
         <div class="ccard-actions">
-          ${decision && !decision.error ? `<div class="question-choices">${decision.options.map((option) => `<button class="question-option" data-opt="${encodeURIComponent(option)}">${esc(option)}</button>`).join("")}</div>` : ""}
+          ${decision && !decision.error ? questionChoicesHTML(decision) : ""}
           ${approveBtn}
           <textarea class="growable-text comment-text" rows="1" placeholder="Répondre…"></textarea>
           <button class="send-comment">Send</button>
@@ -820,6 +836,7 @@ const Views = {
   lastNoteText,
   renderDetail,
   threadHTML,
+  questionChoicesHTML,
   questionFirstBody,
   threadTail,
   compactSubline,

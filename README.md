@@ -88,7 +88,11 @@ the same parser result on stdout, without loading the store or using the network
 The contract preserves decimal versions such as `5.5` and accepts one clearly
 marked recommended answer `(recommandé)` or `(recommandée)`, as well as the existing
 explicit recommendation forms. Unrelated, negated or multiple marked answers do
-not supply a recommendation. `tests/fixtures/owner-decision-cases.json` is the
+not supply a recommendation. A question with three or more answers must say
+« une seule réponse » or « plusieurs réponses possibles »; a stored question from
+before that rule still renders and lets him tick several. The board shows the answers
+as boxes beside the reply box and stores `Choix : B, C`, then his text, verbatim
+(`composeAnswer`). `tests/fixtures/owner-decision-cases.json` is the
 common Python/MCP fixture set; its `owner-decision-q.txt` is the exact regression input.
 
 Player bug reports can upload a Three Crowns save with `POST /api/upload`

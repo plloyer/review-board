@@ -51,10 +51,13 @@ function autoGrow(el) {
 // can't double-send; restore both on failure.
 async function submitThreadComment(el, textSelector, key, title, threadMsgId) {
   const ta = el.querySelector(textSelector);
-  const text = ta.value.trim();
+  const typed = ta.value.trim();
+  const ticked = tickedChoices(el);
+  const text = Questions.composeAnswer(ticked.map((box) => decodeURIComponent(box.value)), typed);
   const imgs = pendingImages.get(key) || [];
   if (!text && imgs.length === 0) return;
   ta.value = "";
+  setTicked(ticked, false);
   pendingImages.delete(key);
   renderPendingRows(key);
   try {
@@ -83,19 +86,65 @@ async function submitThreadComment(el, textSelector, key, title, threadMsgId) {
     }
     refresh(true);
   } catch (err) {
-    ta.value = text;
+    ta.value = typed;
+    setTicked(ticked, true);
     pendingImages.set(key, imgs);
     renderPendingRows(key);
   }
 }
 
+// The owner decision's answer boxes (views.js questionChoicesHTML) inside one card or overlay.
+function tickedChoices(el) {
+  return [...el.querySelectorAll(".question-choice:checked")];
+}
+
+function setTicked(boxes, checked) {
+  boxes.forEach((box) => {
+    box.checked = checked;
+    box.closest(".question-option")?.classList.toggle("chosen", checked);
+  });
+}
+
+// A rebuilt card or overlay keeps the answers he had ticked.
+function tickedValues(el) {
+  return new Set(tickedChoices(el).map((box) => box.value));
+}
+
+function restoreTicks(el, values) {
+  if (values.size) setTicked([...el.querySelectorAll(".question-choice")].filter((box) => values.has(box.value)), true);
+}
+
+// An agent-card reply: his ticked answers lead, his typed text follows, both always sent; a
+// typed reply with no explicit decision reads as "at least another iteration", never a silent
+// approval. Resolves true once the reply is stored.
+async function submitAgentReply(el, textSelector, id, images) {
+  const ta = el.querySelector(textSelector);
+  const typed = ta.value;
+  const ticked = tickedChoices(el);
+  const chosen = ticked.map((box) => decodeURIComponent(box.value));
+  const text = Questions.composeAnswer(chosen, typed);
+  if (!text.trim() && !images.length) return false;
+  ta.value = "";
+  setTicked(ticked, false);
+  try {
+    await sendReply(id, { decision: "iteration", text, images });
+    return true;
+  } catch {
+    ta.value = typed;
+    setTicked(ticked, true);
+    return false;
+  }
+}
+
 function wireQuestionOptions(el) {
-  el.querySelectorAll(".question-option").forEach((button) => button.addEventListener("click", () => {
-    const field = el.querySelector(".comment-text");
-    if (!field) return;
-    field.value = decodeURIComponent(button.dataset.opt);
-    autoGrow(field);
-    field.focus();
+  el.querySelectorAll(".question-choices").forEach((group) => group.addEventListener("change", (e) => {
+    const box = e.target.closest(".question-choice");
+    if (!box) return;
+    // A single-choice question keeps one tick: ticking another answer replaces it.
+    if (box.checked && group.dataset.mode === "single") {
+      setTicked([...group.querySelectorAll(".question-choice:checked")].filter((other) => other !== box), false);
+    }
+    box.closest(".question-option")?.classList.toggle("chosen", box.checked);
   }));
 }
 
@@ -168,18 +217,9 @@ function card(msg) {
     });
     // A typed reply with no explicit decision reads as "at least another iteration",
     // never a silent approval — approving is only ever the dedicated button above.
-    const submitReply = async () => {
-      const text = el.querySelector(".reply-text").value;
-      const imgs = imgsFor();
-      if (!text.trim() && !imgs.length) return;
-      el.querySelector(".reply-text").value = "";
-      try {
-        await sendReply(msg.id, { decision: "iteration", text, images: imgs });
-      } catch (err) {
-        el.querySelector(".reply-text").value = text;
-      }
-    };
+    const submitReply = () => submitAgentReply(el, ".reply-text", msg.id, imgsFor());
     el.querySelector(".send-reply").addEventListener("click", submitReply);
+    wireQuestionOptions(el);
     el.querySelector(".reply-text").addEventListener("keydown", (e) => {
       if (submitsOnEnter(e)) {
         e.preventDefault();
@@ -958,18 +998,7 @@ function compactCard(msg, blockedInfo) {
           ta.value = text;
         }
       });
-      const submitReply = async () => {
-        const ta = el.querySelector(".reply-text");
-        const text = ta.value;
-        const imgs = imgsFor();
-        if (!text.trim() && !imgs.length) return;
-        ta.value = "";
-        try {
-          await sendReply(msg.id, { decision: "iteration", text, images: imgs });
-        } catch {
-          ta.value = text;
-        }
-      };
+      const submitReply = () => submitAgentReply(el, ".reply-text", msg.id, imgsFor());
       el.querySelector(".send-reply").addEventListener("click", submitReply);
       el.querySelector(".reply-text").addEventListener("keydown", (e) => {
         if (submitsOnEnter(e)) {
@@ -1179,17 +1208,7 @@ function wireOverlayFooter(panel, msg) {
         }
       });
       const submitReply = async () => {
-        const ta = panel.querySelector(".reply-text");
-        const text = ta.value;
-        const imgs = imgsFor();
-        if (!text.trim() && !imgs.length) return;
-        ta.value = "";
-        try {
-          await sendReply(msg.id, { decision: "iteration", text, images: imgs });
-          closeOverlayIfOpen(msg.id);
-        } catch {
-          ta.value = text;
-        }
+        if (await submitAgentReply(panel, ".reply-text", msg.id, imgsFor())) closeOverlayIfOpen(msg.id);
       };
       panel.querySelector(".send-reply").addEventListener("click", submitReply);
       panel.querySelector(".reply-text").addEventListener("keydown", (e) => {
@@ -1238,12 +1257,15 @@ function renderOverlayBody(msg, blockedBy = []) {
 
   // A fold he opened stays open when a new note re-renders the same card.
   const openFolds = panel.dataset.msgId === String(msg.id) ? [...panel.querySelectorAll(".log-fold, .question-details")].map((d) => d.open) : [];
+  // So do the answers he ticked.
+  const ticks = panel.dataset.msgId === String(msg.id) ? tickedValues(panel) : new Set();
 
   const view = deriveOverlayView(msg, { blockedBy, pendingCounts: pendingCountsFor(msg.id) });
   panel.innerHTML = `<div class="overlay-scroll">${view.headerHTML}${view.bodyHTML}</div><div class="overlay-footer">${view.footerHTML}</div>`;
   panel.dataset.sig = JSON.stringify(view);
   panel.dataset.msgId = String(msg.id);
   panel.querySelectorAll(".log-fold, .question-details").forEach((d, i) => (d.open = !!openFolds[i]));
+  restoreTicks(panel, ticks);
   refreshStamps();
 
   const scrollEl = panel.querySelector(".overlay-scroll");
@@ -1404,6 +1426,7 @@ function reconcileSection(containerEl, desired, drafts) {
       // Swap in place rather than remove-then-insert — no layout gap, no flash.
       if (el && el.parentNode === containerEl) {
         if (cursor === el) cursor = el.nextSibling;
+        restoreTicks(fresh, tickedValues(el));
         el.replaceWith(fresh);
       }
       el = fresh;

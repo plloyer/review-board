@@ -5,13 +5,34 @@
   const choices = /^\s*(?:[-*]\s*)?([A-H])\s*[:).\u2014-]\s*(\S.*)$/i;
   // A request addressed to the owner; a technical adjective such as "test valide"
   // is not a decision. Unsupported phrasing is refused rather than guessed.
-  const ownerAction = /^(?:(?:valides|validez|acceptes|acceptez|approuves|approuvez|autorises|autorisez|choisis|choisissez|préfères|préférez|gardes|gardez|veux|voulez|souhaites|souhaitez)[- ](?:tu|vous)\b|(?:on|nous|tu|vous)\s+(?:valide|validons|accept|approuv|autoris|chois|préf|gard|publi|lanc|utilis)[a-zéèê-]*\b|quel(?:le)?\b.*\b(?:mettre|choisir|garder|retenir|utiliser)\b|(?:do you want|would you like|can we|shall we|should we|keep it|choose|approve|allow|accept|prefer)\b)/i;
+  const ownerAction = /^(?:(?:valides|validez|acceptes|acceptez|approuves|approuvez|autorises|autorisez|choisis|choisissez|préfères|préférez|gardes|gardez|veux|voulez|souhaites|souhaitez)[- ](?:tu|vous)\b|(?:on|nous|tu|vous)\s+(?:valide|validons|accept|approuv|autoris|chois|préf|gard|publi|lanc|utilis)[a-zéèê-]*\b|quel(?:le)?s?\b.*\b(?:mettre|choisir|garder|retenir|utiliser)\b|(?:do you want|would you like|can we|shall we|should we|keep it|choose|approve|allow|accept|prefer)\b)/i;
   const openingVerbs = "Valides-tu, Acceptes-tu, Approuves-tu, Autorises-tu, Choisis-tu, Préfères-tu, Gardes-tu, "
     + "Veux-tu or Souhaites-tu (or the -vous form), On/Nous valide, accepte, choisit, garde, publie, lance or utilise, "
-    + "or Quel(le) ... mettre/choisir/garder/retenir/utiliser; for example \"Question : Valides-tu cet affichage ? OUI ou NON\"";
+    + "or Quel(le)(s) ... mettre/choisir/garder/retenir/utiliser; for example \"Question : Valides-tu cet affichage ? OUI ou NON\"";
   const secondAction = /\b(?:et|puis|ainsi que|aussi|egalement|and|then|also)\b|[;/]|\bplus\s+(?:le|la|les|un|une|des|ce|cet|cette|ces)\b|,\s*(?:tu|vous|on|nous|you|we)\b/i;
+  // How many answers the owner may pick, matched on accent-free text. PL (2026-11-29): an A-E
+  // question that allowed several answers gave him no way to pick several.
+  const singleMode = /\bune seule reponse\b/i;
+  const multipleMode = /\bplusieurs reponses\b/i;
+  const modeRequired = "say how many answers he may pick: write \"une seule réponse\" or \"plusieurs réponses possibles\" on its own line";
 
+  function answerMode(lines, optionCount, requireMode) {
+    const plain = lines.filter((line) => !choices.test(line)).join("\n").normalize("NFD").replace(/[̀-ͯ]/g, "");
+    const single = singleMode.test(plain);
+    const multiple = multipleMode.test(plain);
+    if (single && multiple) return { error: "one answer mode only: " + modeRequired + ", not both" };
+    if (single || multiple) return { mode: multiple ? "multiple" : "single", modeDeclared: true };
+    if (optionCount >= 3 && requireMode) return { error: "three or more answers: " + modeRequired };
+    // A stored question from before the mode existed lets him tick one or several.
+    return { mode: optionCount >= 3 ? "multiple" : "single", modeDeclared: false };
+  }
+
+  // The posting contract: every write (MCP, store, poster tools) requires a declared mode.
   function parse(text, suppliedOptions = [], title = "") {
+    return read(text, suppliedOptions, title, true);
+  }
+
+  function read(text, suppliedOptions, title, requireMode) {
     // post.py appends proof images after its provenance line. Keep those image
     // paragraphs for presentation without making them part of the decision fields.
     const [unsigned, ...footer] = String(text || "").replace(/^Posted by:[^\r\n]*(?:\r?\n|$)/i, "")
@@ -62,7 +83,10 @@
     if (!recommendation) return { error: "give your recommendation" };
     const consequence = (sections.consequence || "").trim();
     if (explicit && !consequence) return { error: "give the consequence of this owner decision" };
-    return { question, options, recommendation, consequence, legacy: !explicit,
+    const decisionLines = body.split(/^(?:\*\*)?D[ée]tails(?:\*\*)?\s*:/im)[0].split(/\r?\n/);
+    const mode = answerMode(decisionLines, options.length, requireMode);
+    if (mode.error) return { error: mode.error };
+    return { question, options, mode: mode.mode, modeDeclared: mode.modeDeclared, recommendation, consequence, legacy: !explicit,
       // Only an explicit Question heading separates context from decision text.
       explanation: explicit ? introduction.join("\n").trim() : "", attachments, details: (sections.details || "").trim() };
   }
@@ -71,10 +95,10 @@
     const thread = msg.thread || [];
     for (let i = thread.length - 1; i >= 0; i--) {
       if (thread[i].from === "human") return null;
-      if (thread[i].from === "agent" && thread[i].kind === "question") return { ...parse(thread[i].text), threadIndex: i };
+      if (thread[i].from === "agent" && thread[i].kind === "question") return { ...read(thread[i].text, [], "", false), threadIndex: i };
     }
     return msg.direction === "agent" && msg.kind === "question"
-      ? { ...parse(msg.context, msg.options, msg.title), threadIndex: -1 } : null;
+      ? { ...read(msg.context, msg.options, msg.title, false), threadIndex: -1 } : null;
   }
 
   function requireDecision(text, options, title) {
@@ -83,7 +107,23 @@
     return result;
   }
 
-  const api = { parse, latest, requireDecision };
+  // The name a reply gives a chosen answer: its letter ("B : ..." -> "B"), else the answer itself (OUI).
+  function choiceName(option) {
+    const lettered = String(option).match(choices);
+    return lettered ? lettered[1].toUpperCase() : String(option).trim();
+  }
+
+  // The stored reply: "Choix : B, C" first when he ticked any, then his own text, whole and
+  // verbatim. PL (2026-11-29): whatever he writes in the box is read with his choices.
+  function composeAnswer(chosenOptions, text) {
+    const written = String(text || "");
+    const names = (chosenOptions || []).map(choiceName).filter(Boolean);
+    if (!names.length) return written;
+    const head = `Choix : ${names.join(", ")}`;
+    return written.trim() ? `${head}\n\n${written}` : head;
+  }
+
+  const api = { parse, latest, requireDecision, composeAnswer };
   if (typeof module !== "undefined") module.exports = api;
   else window.Questions = api;
 })();

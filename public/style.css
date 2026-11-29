@@ -377,8 +377,16 @@ body.overlay-open { overflow: hidden; }
 /* An owner decision precedes the retained technical discussion. */
 .owner-decision { padding: 14px 0; }
 .owner-decision h3 { margin: 0 0 8px; }
-.owner-decision .question-choices { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
-.question-option { white-space: normal; text-align: left; }
+/* Each answer is a box he ticks; the label is the whole tap target, so it stays usable on a phone. */
+.question-choices { display: flex; flex-direction: column; gap: 6px; flex-basis: 100%; min-width: 0; }
+.owner-decision .question-choices { gap: 8px; margin: 12px 0; }
+.question-option { display: flex; align-items: flex-start; gap: 8px; white-space: normal; text-align: left; cursor: pointer;
+  border: 1px solid #555; background: #2a2a2d; border-radius: 8px; padding: 8px 10px; min-width: 0; overflow-wrap: anywhere; }
+.question-option:hover { background: #333; }
+.question-option.chosen { border-color: #7aa7ff; background: #23304a; }
+.question-option input { margin: 2px 0 0; flex-shrink: 0; width: 18px; height: 18px; accent-color: #7aa7ff; }
+.question-mode { flex-basis: 100%; margin: 8px 0 4px; font-size: 13px; color: #ccc; }
+.ccard-actions .question-mode, .ccard-actions .question-option { font-size: 12px; }
 .owner-decision p { margin: 8px 0; }
 .decision-images { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .proof-image { display: inline-block; vertical-align: top; max-width: 100%; margin: 8px 0; }

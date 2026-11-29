@@ -87,5 +87,27 @@
     "text": "Autorises-tu Opus 5.5 ?\nJe recommande cette relance.",
     "accepted": false,
     "error": "distinct possible answers"
+  },
+  {
+    "name": "three answers without an answer mode",
+    "text": "Question : Quelle lumière veux-tu garder ?\nA : La lumière du jour.\nB : La lumière du soir.\nC : Les deux selon l'heure.\nRecommandation : C.\nConséquence : La carte change de lumière.",
+    "accepted": false,
+    "error": "une seule réponse"
+  },
+  {
+    "name": "three answers, one answer only",
+    "text": "Question : Quelle lumière veux-tu garder ?\nUne seule réponse.\nA : La lumière du jour.\nB : La lumière du soir.\nC : Les deux selon l'heure.\nRecommandation : C.\nConséquence : La carte change de lumière.",
+    "accepted": true
+  },
+  {
+    "name": "three answers, several possible",
+    "text": "Question : Quelles améliorations veux-tu garder ?\nPlusieurs réponses possibles.\nA : Les ombres des arbres.\nB : La brume au loin.\nC : Les reflets sur l'eau.\nRecommandation : A et C.\nConséquence : Chaque amélioration cochée reste dans le jeu.",
+    "accepted": true
+  },
+  {
+    "name": "both answer modes",
+    "text": "Question : Quelles améliorations veux-tu garder ?\nUne seule réponse. Plusieurs réponses possibles.\nA : Les ombres des arbres.\nB : La brume au loin.\nC : Les reflets sur l'eau.\nRecommandation : A.\nConséquence : Chaque amélioration cochée reste dans le jeu.",
+    "accepted": false,
+    "error": "one answer mode only"
   }
 ]

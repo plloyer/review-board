@@ -97,3 +97,30 @@ test("a refused opening names the accepted verbs and one valid example", () => {
   const example = "Question : Valides-tu cet affichage ? OUI ou NON\nRecommandation : OUI.\nConséquence : il reste.";
   assert.equal(Questions.requireDecision(example).question, "Valides-tu cet affichage ?");
 });
+
+// PL (2026-11-29): an A-E question that allowed several answers gave him no way to pick several.
+const three = (modeLine) => `Question : Quelles améliorations veux-tu garder ?\n${modeLine}A : Les ombres des arbres.\nB : La brume au loin.\nC : Les reflets sur l'eau.\nRecommandation : A et C.\nConséquence : Chaque amélioration cochée reste dans le jeu.`;
+
+test("three or more answers must say whether he picks one or several", () => {
+  assert.throws(() => Questions.requireDecision(three("")), /three or more answers: .*une seule réponse.*plusieurs réponses possibles/);
+  assert.throws(() => Questions.requireDecision(three("Une seule réponse. Plusieurs réponses possibles.\n")), /one answer mode only/);
+  assert.equal(Questions.requireDecision(three("Une seule réponse.\n")).mode, "single");
+  assert.equal(Questions.requireDecision(three("plusieurs reponses possibles\n")).mode, "multiple");
+  const yesNo = Questions.requireDecision(valid);
+  assert.deepEqual([yesNo.mode, yesNo.modeDeclared], ["single", false]);
+});
+
+test("a stored question from before the answer mode still renders, letting him tick several", () => {
+  const result = Questions.latest({ direction: "human", thread: [{ from: "agent", kind: "question", text: three("") }] });
+  assert.deepEqual([result.error, result.mode, result.modeDeclared, result.options.length], [undefined, "multiple", false, 3]);
+});
+
+test("the stored answer names the ticked letters first, then his whole text verbatim", () => {
+  const options = Questions.requireDecision(three("Plusieurs réponses possibles.\n")).options;
+  // u2087's reply was cut at 300 characters by the reader; the answer itself keeps every word.
+  const long = "Je préfère la lumière actuelle, mais les ombres sont trop dures.\n" + "Des fois, je peux même te proposer des solutions plus claires. ".repeat(12);
+  assert.equal(Questions.composeAnswer([options[1], options[2]], long), `Choix : B, C\n\n${long}`);
+  assert.equal(Questions.composeAnswer([options[1], options[2]], ""), "Choix : B, C");
+  assert.equal(Questions.composeAnswer([], "Aucune, refais la brume."), "Aucune, refais la brume.");
+  assert.equal(Questions.composeAnswer(["OUI"], "  "), "Choix : OUI");
+});

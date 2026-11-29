@@ -26,7 +26,7 @@ function checkVisibleQuestion(html) {
   assert.match(visible, /<figcaption>After · The save window<\/figcaption>/);
   assert.equal((html.match(/active-proof\.png/g) || []).length, 1);
   assert.doesNotMatch(history, /The <strong>save window<\/strong>|active-proof\.png/);
-  assert.match(visible, /data-opt=/);
+  assert.match(visible, /class="question-choice"/);
   assert.match(visible, /Recommandation/);
   assert.match(visible, /Conséquence/);
   assert.doesNotMatch(visible, /Posted by/);
@@ -93,7 +93,7 @@ test("a legacy reply shows its decision fields once without treating them as exp
     const visible = html.slice(0, fold);
     assert.equal((visible.match(/Valides-tu cet affichage/g) || []).length, 1);
     assert.equal((visible.match(/Je recommande A\./g) || []).length, 1);
-    assert.equal((visible.match(/data-opt=/g) || []).length, 2);
+    assert.equal((visible.match(/class="question-choice"/g) || []).length, 2);
     assert.doesNotMatch(visible, /Intro\.|Posted by|<p>A : Oui|<p>B : Non/);
     assert.match(visible, /<img class="embedded-image"/);
     assert.ok(visible.indexOf('alt="After"') > visible.indexOf("Conséquence"));
@@ -109,7 +109,7 @@ test("the legacy root text/options API shows its recommendation once", () => {
     const visible = html.slice(0, fold);
     assert.equal((visible.match(/On accepte cet affichage/g) || []).length, 1);
     assert.equal((visible.match(/Je recommande OUI\./g) || []).length, 1);
-    assert.equal((visible.match(/data-opt=/g) || []).length, 2);
+    assert.equal((visible.match(/class="question-choice"/g) || []).length, 2);
     assert.doesNotMatch(visible, /class="question-context"/);
   }
 });
