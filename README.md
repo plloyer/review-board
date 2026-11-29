@@ -57,6 +57,14 @@ Add to that project's `.mcp.json`:
 | `list_messages` | — | Current queue with direction/kind/status |
 | `get_message` | - | One exact card/reply/direct thread; operator-scoped, default deny, at most 32 KiB; no acknowledgement. [Contract](docs/targeted-card-read.md) |
 | `withdraw_messages` | — | Retire messages the AI solved itself |
+| `list_deleted` | — | Cards the human deleted with the board's ×, newest first |
+| `restore_card` | — | Put a deleted card back under its own id, whole |
+
+The board's × is a recoverable delete: `DELETE /api/messages/:id` moves the card into the
+store's `deleted` list (journal `removed`, `reason: "deleted"`), answering 409 with a French
+question when the card is unfinished and an open card waits on it or an agent works it, until
+`?confirm=1`. `GET /api/deleted` lists them; `POST /api/messages/:id/restore` puts one back
+(journal `restored`). The page offers « Annuler » for 8 s and « Cartes supprimées » (30 days).
 
 A message: `title` (required), `kind` (`review` default / `question` / `note`),
 `options` (one-click answers, max 8), `context`, `details` (bullets), `images`

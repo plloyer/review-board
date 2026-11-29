@@ -52,6 +52,8 @@ Tags (`tags` on `create_task`/`move_task`, shown by `list_messages` as `tags: a,
 
 Dependencies: `set_blockers` / `blocked_by` on `create_task`/`move_task` (blocked until blockers reach `landing`/`closed`; you get a "débloquée" delivery). Priority: `set_priority` / `priority` 0-3 (0 = critical, 1 = highest, then in order).
 
+Deleted cards: the human's × takes a card off the board and out of `list_messages` like `withdraw_messages`, but the board keeps it whole. `list_deleted` shows it and `restore_card(id)` puts it back under its own id, in the column it left, with its thread, tags, priority and blockers.
+
 ## Hard rules
 
 1. His feedback before your project tasks.
